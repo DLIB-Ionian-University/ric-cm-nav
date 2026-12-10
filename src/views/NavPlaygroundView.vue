@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { defineConfigs } from "v-network-graph";
 import vSelect from "vue-select";
+import { Info, Trash2, X } from "lucide-vue-next";
 import { useMainStore } from "@/stores/store";
 import { useLabels } from "@/composables/useLabels";
 import EntityCardView from "@/views/EntityCardView.vue";
@@ -29,6 +30,8 @@ const attributeSourceNodeId = ref("");
 const attributeTargetNodeId = ref("");
 const selectedNodeIds = ref([]);
 const selectedEdgeIds = ref([]);
+const hiddenManageNodeIds = ref([]);
+const hiddenManageEdgeIds = ref([]);
 const graphRef = ref(null);
 const canvasRef = ref(null);
 const editingTextNodeId = ref("");
@@ -47,11 +50,20 @@ const showImportModal = ref(false);
 const importFile = ref(null);
 const importStatus = ref("");
 const importError = ref("");
-const inspectorTab = ref("details");
 const selectedNode = computed(() => {
   const id = selectedNodeIds.value[0];
   return id ? { id, ...playgroundNodes.value[id] } : null;
 });
+function dismissNodeFromManageList(nodeId) {
+  if (!hiddenManageNodeIds.value.includes(nodeId)) hiddenManageNodeIds.value.push(nodeId);
+  selectedNodeIds.value = selectedNodeIds.value.filter((id) => id !== nodeId);
+}
+function dismissEdgeFromManageList(edgeId) {
+  if (!hiddenManageEdgeIds.value.includes(edgeId)) hiddenManageEdgeIds.value.push(edgeId);
+  selectedEdgeIds.value = selectedEdgeIds.value.filter((id) => id !== edgeId);
+}
+const manageNodes = computed(() => Object.entries(playgroundNodes.value).filter(([id]) => !hiddenManageNodeIds.value.includes(id)));
+const manageEdges = computed(() => Object.entries(playgroundEdges.value).filter(([id]) => !hiddenManageEdgeIds.value.includes(id)));
 const selectedEdge = computed(() => {
   const id = selectedEdgeIds.value[0];
   return id ? { id, ...playgroundEdges.value[id] } : null;
@@ -256,6 +268,8 @@ async function importRiccmnav() {
 
     playgroundNodes.value = nodes;
     playgroundEdges.value = edges;
+    hiddenManageNodeIds.value = [];
+    hiddenManageEdgeIds.value = [];
     playgroundLayouts.value = layouts?.nodes ? layouts : { nodes: {} };
     nodeCounter.value = getNextCounter("n", nodes, Number(graph.nodeCounter || 1));
     edgeCounter.value = getNextCounter("e", edges, Number(graph.edgeCounter || 1));
@@ -342,6 +356,28 @@ function openAttributePreview() {
   if (!selectedAttributeId.value) return;
   beginPreviewSession("attribute");
   store.selected.attribute = selectedAttributeId.value;
+}
+
+function openSelectedNodePreview() {
+  if (!selectedNode.value?.entityId) return;
+  store.selected.entity = selectedNode.value.entityId;
+  beginPreviewSession("entity");
+}
+
+function openSelectedEdgePreview() {
+  const edge = selectedEdge.value;
+  if (!edge) return;
+  if (edge.edgeType === "attribute") {
+    const attribute = attributeDefinitions.value.find((item) => item.label === edge.label);
+    if (!attribute) return;
+    store.selected.attribute = attribute.value;
+    beginPreviewSession("attribute");
+    return;
+  }
+  const relation = relationDefinitions.value.find((item) => item.label === edge.label);
+  if (!relation) return;
+  store.selected.relation = relation.value;
+  beginPreviewSession("relation");
 }
 
 function beginPreviewSession(initialCardType) {
@@ -691,6 +727,7 @@ function removeNode(nodeId) {
   const nextNodes = { ...playgroundNodes.value };
   const nextLayouts = { ...playgroundLayouts.value.nodes };
   delete nextNodes[nodeId];
+  hiddenManageNodeIds.value = hiddenManageNodeIds.value.filter((id) => id !== nodeId);
   delete nextLayouts[nodeId];
 
   const nextEdges = {};
@@ -713,6 +750,7 @@ function removeNode(nodeId) {
 function removeEdge(edgeId) {
   const nextEdges = { ...playgroundEdges.value };
   delete nextEdges[edgeId];
+  hiddenManageEdgeIds.value = hiddenManageEdgeIds.value.filter((id) => id !== edgeId);
   playgroundEdges.value = nextEdges;
   selectedEdgeIds.value = selectedEdgeIds.value.filter((id) => id !== edgeId);
 }
@@ -721,6 +759,8 @@ function clearGraph() {
   playgroundNodes.value = {};
   playgroundEdges.value = {};
   playgroundLayouts.value = { nodes: {} };
+  hiddenManageNodeIds.value = [];
+  hiddenManageEdgeIds.value = [];
   selectedRelationId.value = "";
   selectedAttributeId.value = "";
   relationSourceNodeId.value = "";
@@ -918,12 +958,13 @@ const graphConfigs = defineConfigs({
           <div v-if="selectedNode || selectedEdge" class="manage-selection">
             <strong>{{ selectedNode ? (selectedNode.displayName || selectedNode.name) : selectedEdge.label }}</strong>
             <small>{{ selectedNode ? selectedNode.id : selectedEdge.id }} · {{ selectedNode ? t('playground.node') : t('playground.edge') }}</small>
-            <button v-if="selectedNode" class="btn btn-sm btn-outline-primary" @click="selectedNode.nodeType === 'text' ? startInlineTextEdit(selectedNode.id) : (store.selected.entity = selectedNode.entityId, beginPreviewSession('entity'))">{{ selectedNode.nodeType === 'text' ? t('playground.rename') : t('playground.preview') }}</button>
-            <button class="btn btn-sm btn-outline-danger" @click="selectedNode ? removeNode(selectedNode.id) : removeEdge(selectedEdge.id)">{{ t('playground.removeSelection') }}</button>
+            <button v-if="selectedNode?.nodeType === 'entity'" class="icon-action preview-action" :aria-label="t('playground.previewEntity')" :title="t('playground.previewEntity')" @click="openSelectedNodePreview"><Info :size="17" /></button>
+            <button v-if="selectedEdge" class="icon-action preview-action" :aria-label="t('playground.previewSelectedEdge')" :title="t('playground.previewSelectedEdge')" @click="openSelectedEdgePreview"><Info :size="17" /></button>
+            <button class="icon-action remove-action" :aria-label="t('playground.removeSelection')" :title="t('playground.removeSelection')" @click="selectedNode ? removeNode(selectedNode.id) : removeEdge(selectedEdge.id)"><Trash2 :size="17" /></button>
           </div>
           <p v-else class="manage-hint">{{ t('playground.manageHint') }}</p>
-          <details class="manage-items"><summary>{{ t('playground.nodes') }} ({{ Object.keys(playgroundNodes).length }})</summary><ul class="side-list"><li v-for="(node,id) in playgroundNodes" :key="id" :class="{selected: selectedNodeIds.includes(id)}" @click="selectedNodeIds=[id];selectedEdgeIds=[]"><span>{{ node.displayName || node.name }}</span><button :aria-label="t('playground.removeSelection')" @click.stop="removeNode(id)">×</button></li></ul></details>
-          <details class="manage-items"><summary>{{ t('playground.edges') }} ({{ Object.keys(playgroundEdges).length }})</summary><ul class="side-list"><li v-for="(edge,id) in playgroundEdges" :key="id" :class="{selected: selectedEdgeIds.includes(id)}" @click="selectedEdgeIds=[id];selectedNodeIds=[]"><span>{{ edge.label }}</span><button :aria-label="t('playground.removeSelection')" @click.stop="removeEdge(id)">×</button></li></ul></details>
+          <details class="manage-items"><summary>{{ t('playground.nodes') }} ({{ manageNodes.length }})</summary><ul class="side-list"><li v-for="([id,node]) in manageNodes" :key="id" :class="{selected: selectedNodeIds.includes(id)}" @click="selectedNodeIds=[id];selectedEdgeIds=[]"><span>{{ node.displayName || node.name }}</span><button :aria-label="t('playground.dismissFromList')" :title="t('playground.dismissFromList')" @click.stop="dismissNodeFromManageList(id)"><X :size="15" /></button></li></ul></details>
+          <details class="manage-items"><summary>{{ t('playground.edges') }} ({{ manageEdges.length }})</summary><ul class="side-list"><li v-for="([id,edge]) in manageEdges" :key="id" :class="{selected: selectedEdgeIds.includes(id)}" @click="selectedEdgeIds=[id];selectedNodeIds=[]"><span>{{ edge.label }}</span><button :aria-label="t('playground.dismissFromList')" :title="t('playground.dismissFromList')" @click.stop="dismissEdgeFromManageList(id)"><X :size="15" /></button></li></ul></details>
           <button class="btn btn-sm btn-outline-danger w-100 mt-2" @click="clearGraph">{{ t('playground.clear') }}</button>
         </section>
       </aside>
@@ -974,14 +1015,6 @@ const graphConfigs = defineConfigs({
         </div>
       </div><div class="canvas-legend"><span><i class="legend-dot entity-dot"></i>{{ t('playground.entityNode') }}</span><span><i class="legend-dot text-dot"></i>{{ t('playground.textNode') }}</span><span><i class="legend-line rel-line"></i>{{ t('playground.relationEdge') }}</span><span><i class="legend-line attr-line"></i>{{ t('playground.attributeEdge') }}</span></div></main>
 
-      <aside class="inspector-panel"><div class="inspector-heading"><h5>{{ selectedNode || selectedEdge ? t('playground.selectedItem') : t('playground.graphItems') }}</h5><div class="inspector-tabs"><button :class="{active:inspectorTab==='details'}" @click="inspectorTab='details'">{{ t('playground.details') }}</button><button :class="{active:inspectorTab==='items'}" @click="inspectorTab='items'">{{ t('playground.graphItems') }}</button></div></div>
-        <div v-if="inspectorTab==='details'" class="inspector-content">
-          <template v-if="selectedNode"><div class="selected-summary"><span class="legend-dot" :class="selectedNode.nodeType==='text'?'text-dot':'entity-dot'"></span><div><strong>{{ selectedNode.displayName || selectedNode.name }}</strong><small>{{ selectedNode.id }} · {{ selectedNode.nodeType }}</small></div></div><dl><dt>{{ t('playground.label') }}</dt><dd>{{ selectedNode.displayName || selectedNode.name }}</dd><dt>{{ t('playground.identifier') }}</dt><dd>{{ selectedNode.entityId || '—' }}</dd></dl><button class="btn btn-sm btn-outline-danger w-100" @click="removeNode(selectedNode.id)">{{ t('playground.removeSelection') }}</button></template>
-          <template v-else-if="selectedEdge"><div class="selected-summary"><i class="legend-line" :class="selectedEdge.edgeType==='attribute'?'attr-line':'rel-line'"></i><div><strong>{{ selectedEdge.label }}</strong><small>{{ selectedEdge.id }} · {{ selectedEdge.edgeType }}</small></div></div><dl><dt>{{ t('playground.source') }}</dt><dd>{{ selectedEdge.source }}</dd><dt>{{ t('playground.target') }}</dt><dd>{{ selectedEdge.target }}</dd></dl><button class="btn btn-sm btn-outline-danger w-100" @click="removeEdge(selectedEdge.id)">{{ t('playground.removeSelection') }}</button></template>
-          <p v-else class="inspector-empty">{{ t('playground.selectHint') }}</p>
-        </div>
-        <div v-else class="inspector-content"><h6>{{ t('playground.nodes') }} ({{ Object.keys(playgroundNodes).length }})</h6><ul class="side-list"><li v-for="node in Object.entries(playgroundNodes)" :key="node[0]" @click="selectedNodeIds=[node[0]]"><span>{{ node[1].displayName || node[1].name }}</span><button @click.stop="removeNode(node[0])">×</button></li></ul><h6 class="mt-3">{{ t('playground.edges') }} ({{ Object.keys(playgroundEdges).length }})</h6><ul class="side-list"><li v-for="edge in Object.entries(playgroundEdges)" :key="edge[0]" @click="selectedEdgeIds=[edge[0]]"><span>{{ edge[1].label }}</span><button @click.stop="removeEdge(edge[0])">×</button></li></ul><p v-if="!Object.keys(playgroundNodes).length&&!Object.keys(playgroundEdges).length" class="inspector-empty">{{ t('playground.emptyGraph') }}</p></div>
-      </aside>
     </div>
 
     <div v-if="showEntityPreviewModal" class="modal fade show d-block" tabindex="-1" role="dialog"
@@ -1255,4 +1288,24 @@ const graphConfigs = defineConfigs({
 }
 @media(max-width:1250px){.playground-grid{grid-template-columns:minmax(260px,310px) minmax(0,1fr)}.inspector-panel{grid-column:1/-1;max-height:none}.inspector-content{max-height:320px;overflow:auto}.canvas-shell{min-height:66vh}}
 @media(max-width:700px){.playground-heading{align-items:flex-start;flex-direction:column}.playground-grid{grid-template-columns:1fr}.playground-controls{max-height:none}.canvas-shell{min-height:55vh}.playground-canvas{height:60vh;min-height:420px}.canvas-legend{right:.45rem;bottom:.45rem;padding:.5rem;font-size:.68rem}.inspector-panel{grid-column:auto}.heading-actions{width:100%}}
+</style>
+
+<style scoped>
+.playground-grid{grid-template-columns:minmax(275px,320px) minmax(0,1fr)!important}
+.playground-controls{max-height:86vh;border-color:#cfe1f6;border-radius:16px;padding:0;background:#fff;box-shadow:0 12px 32px rgba(22,65,120,.07)}
+.manage-selection{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:.4rem;margin-bottom:.65rem;padding:.55rem;border:1px solid #d7e6f6;border-radius:9px;background:#f7fbff}
+.manage-selection strong{overflow:hidden;color:#163d6c;font-size:.8rem;text-overflow:ellipsis;white-space:nowrap}
+.manage-selection small{grid-column:1/-1;color:#71849a;font-size:.7rem}
+.manage-hint{margin:0 0 .65rem;color:#75869b;font-size:.77rem}
+.manage-items{margin:.45rem 0;border:1px solid #e0eaf5;border-radius:8px;padding:.45rem .55rem}
+.manage-items summary{cursor:pointer;color:#395b7f;font-size:.79rem;font-weight:750}
+.manage-items .side-list{margin-top:.45rem}
+.manage-items .side-list li.selected{border-color:#8bb9eb;background:#edf6ff}
+.manage-items .side-list button{display:grid;place-items:center;width:1.6rem;height:1.6rem;padding:0;color:#617990;background:#eef4fa}
+.icon-action{display:grid;place-items:center;width:2.1rem;height:2.1rem;border:1px solid;border-radius:8px;background:#fff}
+.preview-action{border-color:#b9d4f1;color:#0b57d0}
+.remove-action{border-color:#f0c4c7;color:#b43e48}
+.icon-action:hover{background:#f4f8fc}
+.playground-controls{max-height:86vh;border-color:#cfe1f6;border-radius:16px;padding:0;background:#fff;box-shadow:0 12px 32px rgba(22,65,120,.07)}
+@media(max-width:700px){.playground-grid{grid-template-columns:1fr!important}.playground-controls{max-height:none}}
 </style>
